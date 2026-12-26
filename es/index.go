@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/elastic/go-elasticsearch/v9"
 )
 
 func jsonBody(v any) (*bytes.Reader, error) {
@@ -18,8 +18,17 @@ func jsonBody(v any) (*bytes.Reader, error) {
 	return bytes.NewReader(payload), nil
 }
 
+// SingleNodeSettings retourne les réglages d'index par défaut : aucune réplique.
+//
+// shortcut: le cluster OpenHexa n'a qu'un nœud ; une réplique n'y trouverait
+// jamais de place et laisserait le cluster « yellow » en permanence, masquant
+// les vraies alertes. À revoir si un deuxième nœud rejoint le cluster.
+func SingleNodeSettings() map[string]any {
+	return map[string]any{"number_of_replicas": 0}
+}
+
 // CreateIndex crée l'index `name` avec le mapping explicite fourni s'il
-// n'existe pas déjà.
+// n'existe pas déjà. `settings` nil vaut SingleNodeSettings.
 //
 // S'il existe déjà, les nouveaux champs du mapping y sont fusionnés (PUT
 // mapping additif) : Elasticsearch ne recrée jamais les champs déjà présents,
@@ -51,7 +60,7 @@ func CreateIndex(
 		return false, checkResponse(res)
 	case 404:
 		if settings == nil {
-			settings = map[string]any{}
+			settings = SingleNodeSettings()
 		}
 		body, err := jsonBody(map[string]any{"mappings": mappings, "settings": settings})
 		if err != nil {
@@ -103,23 +112,4 @@ func EnsureAlias(ctx context.Context, client *elasticsearch.Client, alias, index
 	default:
 		return false, fmt.Errorf("elasticsearch: HEAD alias %s a répondu %d", alias, exists.StatusCode)
 	}
-}
-
-// SetupILM configure (crée ou met à jour) une politique ILM.
-func SetupILM(ctx context.Context, client *elasticsearch.Client, policyName string, policy map[string]any) error {
-	body, err := jsonBody(map[string]any{"policy": policy})
-	if err != nil {
-		return err
-	}
-	res, err := client.ILM.PutLifecycle(policyName,
-		client.ILM.PutLifecycle.WithContext(ctx), client.ILM.PutLifecycle.WithBody(body))
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if err := checkResponse(res); err != nil {
-		return err
-	}
-	slog.Info("elasticsearch_ilm_configured", "policy_name", policyName)
-	return nil
 }

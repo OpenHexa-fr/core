@@ -45,6 +45,9 @@ func TestEnsureDataStreamCreatesTemplateThenStream(t *testing.T) {
 	if !reflect.DeepEqual(template["lifecycle"], map[string]any{"data_retention": "730d"}) {
 		t.Errorf("lifecycle : %v", template["lifecycle"])
 	}
+	if !reflect.DeepEqual(template["settings"], map[string]any{"number_of_replicas": float64(0)}) {
+		t.Errorf("un cluster à un nœud ne peut pas loger de réplique : %v", template["settings"])
+	}
 	if len(recorder.Find("PUT", "/_data_stream/"+historyStream)) != 1 {
 		t.Error("le data stream doit être créé")
 	}

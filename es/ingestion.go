@@ -11,14 +11,12 @@ import (
 	"iter"
 	"log/slog"
 	"maps"
-	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/elastic/go-elasticsearch/v8"
-	"github.com/elastic/go-elasticsearch/v8/esutil"
+	"github.com/elastic/go-elasticsearch/v9"
+	"github.com/elastic/go-elasticsearch/v9/esutil"
 )
 
 const documentIDLength = 16
@@ -33,95 +31,15 @@ type Document = map[string]any
 // Garantit l'idempotence de l'ingestion : les mêmes parts produisent toujours
 // le même `_id`, donc une ré-ingestion écrase le document existant plutôt que
 // d'en créer un doublon. Le hash SHA-256 est tronqué à 16 caractères
-// hexadécimaux.
-//
-// Les parts sont rendues comme `str()` les rendait en Python (nil → "None",
-// true → "True", 1.0 → "1.0"), pour que les `_id` des documents déjà indexés
-// par la version Python restent identiques : sans cela, une ré-ingestion créerait
-// des doublons au lieu d'écraser.
+// hexadécimaux. Les parts sont des chaînes ou des entiers : leur rendu est
+// celui de l'ancienne version Python, les `_id` déjà indexés restent valides.
 func MakeDocumentID(parts ...any) string {
 	rendered := make([]string, len(parts))
 	for i, part := range parts {
-		rendered[i] = pyStr(part)
+		rendered[i] = fmt.Sprint(part)
 	}
 	sum := sha256.Sum256([]byte(strings.Join(rendered, "|")))
 	return hex.EncodeToString(sum[:])[:documentIDLength]
-}
-
-// pyStr reproduit `str(value)` de Python pour les types qui servent de parts d'identifiant.
-func pyStr(value any) string {
-	switch v := value.(type) {
-	case nil:
-		return "None"
-	case string:
-		return v
-	case bool:
-		if v {
-			return "True"
-		}
-		return "False"
-	case json.Number:
-		return v.String()
-	case float64:
-		return pyFloat(v)
-	case float32:
-		return pyFloat(float64(v))
-	}
-
-	switch rv := reflect.ValueOf(value); rv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return strconv.FormatInt(rv.Int(), 10)
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return strconv.FormatUint(rv.Uint(), 10)
-	}
-	return fmt.Sprint(value)
-}
-
-// pyFloat reproduit `repr(float)` de Python : forme la plus courte qui
-// se relit à l'identique, toujours avec une partie décimale ("100.0"), et
-// notation exponentielle en dehors de [1e-4, 1e16[.
-func pyFloat(f float64) string {
-	switch {
-	case f != f:
-		return "nan"
-	case f > 1.7976931348623157e308:
-		return "inf"
-	case f < -1.7976931348623157e308:
-		return "-inf"
-	case f == 0:
-		if 1/f < 0 {
-			return "-0.0"
-		}
-		return "0.0"
-	}
-
-	mantissa, expRaw, _ := strings.Cut(strconv.FormatFloat(f, 'e', -1, 64), "e")
-	exp, _ := strconv.Atoi(expRaw)
-	sign := ""
-	if strings.HasPrefix(mantissa, "-") {
-		sign, mantissa = "-", mantissa[1:]
-	}
-	digits := strings.Replace(mantissa, ".", "", 1)
-
-	switch {
-	case exp < -4 || exp >= 16:
-		out := digits[:1]
-		if len(digits) > 1 {
-			out += "." + digits[1:]
-		}
-		expSign := "+"
-		if exp < 0 {
-			expSign, exp = "-", -exp
-		}
-		return fmt.Sprintf("%s%se%s%02d", sign, out, expSign, exp)
-	case exp >= 0:
-		if len(digits) <= exp+1 {
-			return sign + digits + strings.Repeat("0", exp+1-len(digits)) + ".0"
-		}
-		return sign + digits[:exp+1] + "." + digits[exp+1:]
-	default:
-		return sign + "0." + strings.Repeat("0", -exp-1) + digits
-	}
 }
 
 // BulkIndex indexe `docs` en masse dans `indexAlias`.
@@ -163,8 +81,24 @@ func BulkCreate(
 	return result.success, result.conflicts, result.failed, err
 }
 
+// BulkUpdate applique des mises à jour partielles (action `update` + `doc`) :
+// chaque document porte son `_id` et les seuls champs à modifier. Un `_id`
+// absent de l'index compte comme un échec.
+func BulkUpdate(
+	ctx context.Context, client *elasticsearch.Client, indexAlias string, docs iter.Seq[Document],
+) (success, failed int, err error) {
+	result, err := bulk(ctx, client, indexAlias, "update", docs)
+	if result.failed > 0 {
+		slog.Warn("elasticsearch_bulk_update_errors", "index_alias", indexAlias, "errors", result.failed,
+			"example", result.example)
+	}
+	return result.success, result.failed, err
+}
+
 type bulkResult struct {
 	success, conflicts, failed int
+	// example décrit le premier échec unitaire, pour le diagnostic.
+	example string
 }
 
 func bulk(
@@ -192,11 +126,15 @@ func bulk(
 	// Les échecs d'un flush entier (transport) ne passent pas par OnFailure :
 	// les totaux viennent des statistiques de l'indexer, OnFailure ne sert
 	// qu'à isoler les conflits (409) d'un `create`.
-	onFailure := func(_ context.Context, _ esutil.BulkIndexerItem, res esutil.BulkIndexerResponseItem, _ error) {
+	onFailure := func(_ context.Context, item esutil.BulkIndexerItem, res esutil.BulkIndexerResponseItem, _ error) {
+		mu.Lock()
+		defer mu.Unlock()
 		if action == "create" && res.Status == 409 {
-			mu.Lock()
-			defer mu.Unlock()
 			result.conflicts++
+			return
+		}
+		if result.example == "" {
+			result.example = fmt.Sprintf("%s : %d %s %s", item.DocumentID, res.Status, res.Error.Type, res.Error.Reason)
 		}
 	}
 
@@ -217,7 +155,7 @@ func bulk(
 	stats := indexer.Stats()
 	mu.Lock()
 	defer mu.Unlock()
-	result.success = int(stats.NumIndexed + stats.NumCreated)
+	result.success = int(stats.NumIndexed + stats.NumCreated + stats.NumUpdated)
 	result.failed = int(stats.NumFailed) - result.conflicts
 	return result, joinDistinct(addErr, closeErr, firstErr)
 }
@@ -229,7 +167,11 @@ func toBulkItem(target, action string, doc Document) (esutil.BulkIndexerItem, er
 	}
 	source := maps.Clone(doc)
 	delete(source, "_id")
-	payload, err := json.Marshal(source)
+	var body any = source
+	if action == "update" {
+		body = map[string]any{"doc": source}
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return esutil.BulkIndexerItem{}, fmt.Errorf("es: document %s non sérialisable : %w", id, err)
 	}

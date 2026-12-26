@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/elastic/go-elasticsearch/v8/esapi"
+	"github.com/elastic/go-elasticsearch/v9/esapi"
 )
 
 // ErrNotFound est retournée quand Elasticsearch répond 404 (document ou index absent).

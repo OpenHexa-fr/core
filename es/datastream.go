@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/elastic/go-elasticsearch/v9"
 )
 
 // DataStreamTemplatePriority est la priorité des modèles d'index posés par
@@ -42,8 +42,10 @@ func EnsureDataStream(
 		"index_patterns": []string{name},
 		"data_stream":    map[string]any{},
 		"priority":       DataStreamTemplatePriority,
-		"template":       map[string]any{"mappings": mappings, "lifecycle": lifecycle},
-		"_meta":          map[string]any{"managed_by": "openhexa-core"},
+		"template": map[string]any{
+			"mappings": mappings, "lifecycle": lifecycle, "settings": SingleNodeSettings(),
+		},
+		"_meta": map[string]any{"managed_by": "openhexa-core"},
 	})
 	if err != nil {
 		return false, err
@@ -96,8 +98,8 @@ func EnsureDataStream(
 		if err != nil {
 			return false, err
 		}
-		res, err = client.Indices.PutDataLifecycle([]string{name},
-			client.Indices.PutDataLifecycle.WithContext(ctx), client.Indices.PutDataLifecycle.WithBody(body))
+		res, err = client.Indices.PutDataLifecycle([]string{name}, body,
+			client.Indices.PutDataLifecycle.WithContext(ctx))
 		if err != nil {
 			return false, err
 		}

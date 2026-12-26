@@ -9,13 +9,19 @@ Cette librairie ne contient **aucune logique métier**. Elle fournit uniquement 
 | `config` | lecture de la configuration (`ES_URL`, `ES_API_KEY`, `ES_USER`, `ES_PASSWORD`, `ES_INDEX_PREFIX`), chargeur de `.env` |
 | `es` | client avec retry et health check, types de mapping, gestion d'index/alias/ILM, ingestion bulk idempotente, recherche paginée |
 | `pagination` | curseurs opaques base64 pour `search_after` |
+| `httpx` | CORS d'une API publique en lecture seule, journal d'accès, erreurs 422, lecture de nombres finis |
+| `polling` | boucle d'ingestion périodique (premier passage sauté si l'index est déjà peuplé) |
 | `models` | enveloppe de réponse paginée générique `PaginatedResponse[T]` |
 | `estest` | faux serveur Elasticsearch pour les tests unitaires des backends |
 
 Elasticsearch reste manipulé en JSON brut (`map[string]any`) : les requêtes métier
 (scripts Painless, agrégations `composite`, `geo_distance`...) sont des documents JSON.
-Le client est `go-elasticsearch` **v8** : rester sur la ligne 8.x tant que le cluster l'est
-(le client v9 envoie un header `Accept` incompatible avec un serveur 8.x).
+Le client est `go-elasticsearch` **v9**, aligné sur le cluster (9.x) : aucun mode de
+compatibilité (`ELASTIC_CLIENT_APIVERSIONING`) n'est nécessaire.
+
+Les index et data streams sont créés **sans réplique** (`es.SingleNodeSettings`) : le
+cluster n'a qu'un nœud, une réplique n'y trouverait jamais de place et le laisserait
+« yellow » en permanence. À revoir si un deuxième nœud rejoint le cluster.
 
 ## Installation
 
@@ -46,27 +52,18 @@ ok, failed, err := es.BulkIndex(ctx, client, "openhexa-stations", slices.Values(
 page, err := es.Paginate(ctx, client, es.PaginateParams{
 	Index: "openhexa-stations",
 	Query: query,
-	Sort:  []map[string]any{{"gazole": "asc"}, {"_seq_no": "asc"}},
+	// Toujours finir par un champ unique et stable : `_seq_no` change à chaque réécriture.
+	Sort:  []map[string]any{{"gazole": "asc"}, {"station_id": "asc"}},
 	Size:  20,
 })
 response, err := models.FromPage[Station](page)
 ```
 
-### Compatibilité des `_id` avec la version Python
+### `_id` déterministes
 
-`es.MakeDocumentID` rend ses parts comme `str()` en Python (`nil` → `None`,
-`true` → `True`, `1.0` → `1.0`, ...), pour que les `_id` des documents déjà indexés
-restent identiques. Les tests comparent avec des valeurs calculées par l'implémentation
-Python.
-
-### Différences de comportement avec la version Python
-
-- Le client n'est plus un singleton global : `es.Connect` retourne un `*elasticsearch.Client`
-  à passer explicitement aux fonctions.
-- `paginate` : une taille hors `[0, 1000]` retourne `es.ErrInvalidSize` (une `ValueError` en Python).
-- `es.GetSource` et `es.DecodeHits` sont de nouveaux helpers.
-- `pagination.DecodeCursor` retourne les nombres en `json.Number`, pour conserver les
-  entiers (dates en millisecondes) sans perte.
+`es.MakeDocumentID` joint ses parts (chaînes ou entiers) par `|` et en garde les
+16 premiers caractères hexadécimaux du SHA-256. Le rendu est celui de l'ancienne
+version Python : les `_id` déjà indexés restent valides.
 
 ## Développement
 

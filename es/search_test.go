@@ -185,55 +185,6 @@ func TestCountReturnsDocumentCount(t *testing.T) {
 	}
 }
 
-func TestSearchAfterAllIteratesUntilEmptyPage(t *testing.T) {
-	calls := 0
-	client, recorder := estest.New(t, func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		hits := []any{}
-		if calls == 1 {
-			hits = []any{map[string]any{"_id": "1", "_source": map[string]any{}, "sort": []any{"a", 1}}}
-		}
-		estest.JSON(w, 200, map[string]any{"hits": map[string]any{"hits": hits, "total": map[string]any{"value": 1}}})
-	})
-
-	var ids []string
-	for hit, err := range SearchAfterAll(t.Context(), client, "openhexa-dvf", nil, "date", 0) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, hit.ID)
-	}
-
-	if !reflect.DeepEqual(ids, []string{"1"}) {
-		t.Errorf("ids %v", ids)
-	}
-	requests := recorder.Requests()
-	if len(requests) != 2 {
-		t.Fatalf("%d requêtes", len(requests))
-	}
-	first := requests[0].JSONBody(t)
-	wantSort := []any{map[string]any{"date": "asc"}, map[string]any{"_seq_no": "asc"}}
-	if !reflect.DeepEqual(first["sort"], wantSort) {
-		t.Errorf("sort = %v", first["sort"])
-	}
-	if !reflect.DeepEqual(requests[1].JSONBody(t)["search_after"], []any{"a", float64(1)}) {
-		t.Errorf("la 2e page doit repartir du dernier tri : %s", requests[1].Body)
-	}
-}
-
-func TestSearchAfterAllEmitsErrors(t *testing.T) {
-	client, _ := estest.New(t, func(w http.ResponseWriter, r *http.Request) { estest.JSON(w, 500, nil) })
-
-	var got error
-	for _, err := range SearchAfterAll(t.Context(), client, "idx", nil, "date", 10) {
-		got = err
-	}
-
-	if got == nil {
-		t.Error("erreur attendue")
-	}
-}
-
 func TestGetSource(t *testing.T) {
 	client, _ := estest.New(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/openhexa-stations/_doc/known" {
@@ -266,5 +217,20 @@ func TestDecodeHits(t *testing.T) {
 	}
 	if _, err := DecodeHits[doc]([]Hit{{ID: "x", Source: json.RawMessage(`[1]`)}}); err == nil {
 		t.Error("erreur attendue sur un `_source` illisible")
+	}
+}
+
+func TestIndexHasData(t *testing.T) {
+	for count, want := range map[int]bool{0: false, 3: true} {
+		client, _ := estest.New(t, func(w http.ResponseWriter, r *http.Request) {
+			estest.JSON(w, 200, map[string]any{"count": count})
+		})
+		if got := IndexHasData(t.Context(), client, "idx"); got != want {
+			t.Errorf("count=%d : %v", count, got)
+		}
+	}
+	failing, _ := estest.New(t, func(w http.ResponseWriter, r *http.Request) { estest.JSON(w, 500, nil) })
+	if IndexHasData(t.Context(), failing, "idx") {
+		t.Error("un comptage en échec doit valoir « vide »")
 	}
 }

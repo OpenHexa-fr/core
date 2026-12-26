@@ -37,12 +37,6 @@ func TestMakeDocumentIDMatchesPythonImplementation(t *testing.T) {
 		{"trois chaînes", []any{"2024-01-01", "13202", "001"}, "b082488126339fbd"},
 		{"deux chaînes", []any{"a", "b"}, "0eab8a0a3380abf4"},
 		{"dvf avec occurrence entière", []any{"mut1", "1", "AB0001", "1", "12", 0}, "6480ae6ce58680ec"},
-		{"None et entier", []any{"mut1", "", "", "", nil, 3}, "70728cc1e827d413"},
-		{
-			"flottants, booléens et entiers",
-			[]any{1.0, 100.0, 0.0001, 1e-5, 1e16, 123456789012345680.0, 2500.75, true, false, 12, -3.5},
-			"99734447268a1443",
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,20 +44,6 @@ func TestMakeDocumentIDMatchesPythonImplementation(t *testing.T) {
 				t.Errorf("MakeDocumentID = %s, attendu %s", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestPyFloatMatchesPythonRepr(t *testing.T) {
-	tests := map[float64]string{
-		1.0: "1.0", 100.0: "100.0", 0.0001: "0.0001", 1e-5: "1e-05", 1e16: "1e+16",
-		123456789012345680.0: "1.2345678901234568e+17", 2500.75: "2500.75", -3.5: "-3.5",
-		0.1: "0.1", 1.0 / 3: "0.3333333333333333", 1e22: "1e+22", 5e-324: "5e-324",
-		12345.678: "12345.678", 1e15: "1000000000000000.0", 9999999999999998.0: "9999999999999998.0",
-	}
-	for value, want := range tests {
-		if got := pyFloat(value); got != want {
-			t.Errorf("pyFloat(%v) = %q, attendu %q", value, got, want)
-		}
 	}
 }
 
@@ -161,5 +141,25 @@ func TestBulkIndexReportsACancelledContextOnce(t *testing.T) {
 	}
 	if strings.Count(err.Error(), "context canceled") != 1 {
 		t.Errorf("l'erreur ne doit pas être dupliquée : %q", err)
+	}
+}
+
+func TestBulkUpdateSendsPartialDocuments(t *testing.T) {
+	client, recorder := estest.New(t, func(w http.ResponseWriter, r *http.Request) {
+		estest.JSON(w, 200, map[string]any{
+			"errors": false,
+			"items":  []any{map[string]any{"update": map[string]any{"_id": "abc", "status": 200, "result": "updated"}}},
+		})
+	})
+
+	success, failed, err := BulkUpdate(t.Context(), client, "openhexa-dvf",
+		slices.Values([]Document{{"_id": "abc", "etiquette_dpe": "C"}}))
+
+	if err != nil || success != 1 || failed != 0 {
+		t.Fatalf("success=%d failed=%d err=%v", success, failed, err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(recorder.Find("POST", "/_bulk")[0].Body)), "\n")
+	if !strings.Contains(lines[0], `"update"`) || lines[1] != `{"doc":{"etiquette_dpe":"C"}}` {
+		t.Errorf("corps bulk : %q", lines)
 	}
 }

@@ -37,7 +37,7 @@ func TestCreateIndexCreatesWhenAbsent(t *testing.T) {
 	if !reflect.DeepEqual(body["mappings"], map[string]any{"properties": map[string]any{"id": map[string]any{"type": "keyword"}}}) {
 		t.Errorf("mappings : %v", body["mappings"])
 	}
-	if !reflect.DeepEqual(body["settings"], map[string]any{}) {
+	if !reflect.DeepEqual(body["settings"], map[string]any{"number_of_replicas": float64(0)}) {
 		t.Errorf("settings : %v", body["settings"])
 	}
 	if len(recorder.Find("PUT", "/openhexa-dvf-000001/_mapping")) != 0 {
@@ -113,22 +113,5 @@ func TestEnsureAliasNoopWhenPresent(t *testing.T) {
 		if req.Method == "PUT" {
 			t.Errorf("écriture inattendue : %s %s", req.Method, req.Path)
 		}
-	}
-}
-
-func TestSetupILMPutsPolicy(t *testing.T) {
-	client, recorder := estest.New(t, status(200))
-
-	err := SetupILM(t.Context(), client, "openhexa-policy", map[string]any{"phases": map[string]any{}})
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	puts := recorder.Find("PUT", "/_ilm/policy/openhexa-policy")
-	if len(puts) != 1 {
-		t.Fatalf("requêtes : %+v", recorder.Requests())
-	}
-	if _, ok := puts[0].JSONBody(t)["policy"]; !ok {
-		t.Errorf("corps : %s", puts[0].Body)
 	}
 }

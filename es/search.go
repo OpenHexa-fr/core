@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"iter"
 	"reflect"
 	"slices"
 
-	"github.com/elastic/go-elasticsearch/v8"
+	"github.com/elastic/go-elasticsearch/v9"
 
 	"github.com/openhexa-fr/core/pagination"
 )
@@ -66,6 +65,13 @@ func Count(ctx context.Context, client *elasticsearch.Client, index string) (int
 		return 0, err
 	}
 	return body.Count, nil
+}
+
+// IndexHasData indique si `index` contient au moins un document. Un comptage
+// en échec vaut "vide" : mieux vaut relancer une ingestion que la sauter à tort.
+func IndexHasData(ctx context.Context, client *elasticsearch.Client, index string) bool {
+	n, err := Count(ctx, client, index)
+	return err == nil && n > 0
 }
 
 // existingIDsChunk est le nombre d'`_id` recherchés par requête : il ne doit
@@ -164,8 +170,9 @@ func BuildFilters(filters ...Filter) []map[string]any {
 type PaginateParams struct {
 	Index string
 	Query map[string]any
-	// Sort doit comporter un tie-breaker stable (par ex. `_seq_no`) pour que
-	// `search_after` soit déterministe.
+	// Sort doit se terminer par un champ unique et stable (ex. un identifiant
+	// métier en keyword) pour que `search_after` ne saute ni ne répète de
+	// documents. Pas `_seq_no` : il change à chaque réécriture du document.
 	Sort        []map[string]any
 	SearchAfter []any
 	// Size vaut DefaultPageSize quand il est nul ; au-delà de MaxResultWindow,
@@ -224,43 +231,6 @@ func Paginate(ctx context.Context, client *elasticsearch.Client, params Paginate
 		page.NextCursor = &cursor
 	}
 	return page, nil
-}
-
-// SearchAfterAll itère sur tous les documents correspondant à `query`, page par page.
-//
-// `sortField` est complété par un tri secondaire sur `_seq_no` pour garantir un
-// ordre total stable, requis pour que `search_after` avance sans sauter ni
-// répéter de documents. `_id` ne peut pas servir de tie-breaker (sa fielddata
-// est désactivée par défaut) et `_shard_doc` nécessite un point-in-time, que
-// cette API stateless ne gère pas.
-//
-// Une erreur est émise comme dernier élément de la séquence.
-func SearchAfterAll(
-	ctx context.Context, client *elasticsearch.Client, index string,
-	query map[string]any, sortField string, size int,
-) iter.Seq2[Hit, error] {
-	return func(yield func(Hit, error) bool) {
-		sort := []map[string]any{{sortField: "asc"}, {"_seq_no": "asc"}}
-		var searchAfter []any
-		for {
-			page, err := Paginate(ctx, client, PaginateParams{
-				Index: index, Query: query, Sort: sort, SearchAfter: searchAfter, Size: size,
-			})
-			if err != nil {
-				yield(Hit{}, err)
-				return
-			}
-			if len(page.Hits) == 0 {
-				return
-			}
-			for _, hit := range page.Hits {
-				if !yield(hit, nil) {
-					return
-				}
-			}
-			searchAfter = page.NextSearchAfter
-		}
-	}
 }
 
 // GetSource retourne le `_source` du document `id`, ou ErrNotFound s'il n'existe pas.
