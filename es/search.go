@@ -55,7 +55,7 @@ func Count(ctx context.Context, client *elasticsearch.Client, index string) (int
 		return 0, err
 	}
 	defer res.Body.Close()
-	if err := checkResponse(res); err != nil {
+	if err := CheckResponse(res); err != nil {
 		return 0, err
 	}
 	var body struct {
@@ -89,7 +89,7 @@ func ExistingIDs(
 ) (map[string]bool, error) {
 	existing := map[string]bool{}
 	for chunk := range slices.Chunk(ids, existingIDsChunk) {
-		body, err := jsonBody(map[string]any{
+		body, err := JSONBody(map[string]any{
 			"query":   map[string]any{"ids": map[string]any{"values": chunk}},
 			"size":    len(chunk),
 			"_source": false,
@@ -104,7 +104,7 @@ func ExistingIDs(
 		if err != nil {
 			return nil, err
 		}
-		if err := checkResponse(res); err != nil {
+		if err := CheckResponse(res); err != nil {
 			return nil, err
 		}
 		var parsed struct {
@@ -240,7 +240,7 @@ func GetSource(ctx context.Context, client *elasticsearch.Client, index, id stri
 		return nil, err
 	}
 	defer res.Body.Close()
-	if err := checkResponse(res); err != nil {
+	if err := CheckResponse(res); err != nil {
 		return nil, err
 	}
 	var body struct {
@@ -276,7 +276,7 @@ type searchResponse struct {
 }
 
 func search(ctx context.Context, client *elasticsearch.Client, index string, request map[string]any) (*searchResponse, error) {
-	body, err := jsonBody(request)
+	body, err := JSONBody(request)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +286,7 @@ func search(ctx context.Context, client *elasticsearch.Client, index string, req
 		return nil, err
 	}
 	defer res.Body.Close()
-	if err := checkResponse(res); err != nil {
+	if err := CheckResponse(res); err != nil {
 		return nil, err
 	}
 

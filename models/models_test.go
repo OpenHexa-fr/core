@@ -24,7 +24,7 @@ func TestFromPageSerializesLikeThePythonResponse(t *testing.T) {
 	}
 	payload, _ := json.Marshal(response)
 
-	want := `{"items":[{"n":1}],"total":10000,"total_relation":"gte","next_cursor":"abc","next_search_after":null}`
+	want := `{"items":[{"n":1}],"total":10000,"total_relation":"gte","next_cursor":"abc"}`
 	if string(payload) != want {
 		t.Errorf("\n got %s\nwant %s", payload, want)
 	}
@@ -37,7 +37,7 @@ func TestFromPageEmptyPageHasEmptyItemsAndNullCursor(t *testing.T) {
 	}
 	payload, _ := json.Marshal(response)
 
-	want := `{"items":[],"total":0,"total_relation":"eq","next_cursor":null,"next_search_after":null}`
+	want := `{"items":[],"total":0,"total_relation":"eq","next_cursor":null}`
 	if string(payload) != want {
 		t.Errorf("\n got %s\nwant %s", payload, want)
 	}

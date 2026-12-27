@@ -10,7 +10,8 @@ import (
 	"github.com/elastic/go-elasticsearch/v9"
 )
 
-func jsonBody(v any) (*bytes.Reader, error) {
+// JSONBody encode `v` en corps de requête.
+func JSONBody(v any) (*bytes.Reader, error) {
 	payload, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
@@ -48,7 +49,7 @@ func CreateIndex(
 
 	switch exists.StatusCode {
 	case 200:
-		body, err := jsonBody(mappings)
+		body, err := JSONBody(mappings)
 		if err != nil {
 			return false, err
 		}
@@ -57,12 +58,12 @@ func CreateIndex(
 			return false, err
 		}
 		defer res.Body.Close()
-		return false, checkResponse(res)
+		return false, CheckResponse(res)
 	case 404:
 		if settings == nil {
 			settings = SingleNodeSettings()
 		}
-		body, err := jsonBody(map[string]any{"mappings": mappings, "settings": settings})
+		body, err := JSONBody(map[string]any{"mappings": mappings, "settings": settings})
 		if err != nil {
 			return false, err
 		}
@@ -72,7 +73,7 @@ func CreateIndex(
 			return false, err
 		}
 		defer res.Body.Close()
-		if err := checkResponse(res); err != nil {
+		if err := CheckResponse(res); err != nil {
 			return false, err
 		}
 		slog.Info("elasticsearch_index_created", "index", name)
@@ -104,7 +105,7 @@ func EnsureAlias(ctx context.Context, client *elasticsearch.Client, alias, index
 			return false, err
 		}
 		defer res.Body.Close()
-		if err := checkResponse(res); err != nil {
+		if err := CheckResponse(res); err != nil {
 			return false, err
 		}
 		slog.Info("elasticsearch_alias_created", "alias", alias, "index", index)

@@ -38,7 +38,7 @@ func EnsureDataStream(
 		lifecycle["data_retention"] = retention
 	}
 
-	template, err := jsonBody(map[string]any{
+	template, err := JSONBody(map[string]any{
 		"index_patterns": []string{name},
 		"data_stream":    map[string]any{},
 		"priority":       DataStreamTemplatePriority,
@@ -54,7 +54,7 @@ func EnsureDataStream(
 	if err != nil {
 		return false, err
 	}
-	if err := checkResponse(res); err != nil {
+	if err := CheckResponse(res); err != nil {
 		return false, err
 	}
 	res.Body.Close()
@@ -72,7 +72,7 @@ func EnsureDataStream(
 		if err != nil {
 			return false, err
 		}
-		if err := checkResponse(res); err != nil {
+		if err := CheckResponse(res); err != nil {
 			return false, err
 		}
 		res.Body.Close()
@@ -81,7 +81,7 @@ func EnsureDataStream(
 	case 200:
 		// Le modèle ne s'applique qu'aux futurs index sous-jacents : on
 		// répercute le mapping et la conservation sur le data stream courant.
-		body, err := jsonBody(mappings)
+		body, err := JSONBody(mappings)
 		if err != nil {
 			return false, err
 		}
@@ -89,12 +89,12 @@ func EnsureDataStream(
 		if err != nil {
 			return false, err
 		}
-		if err := checkResponse(res); err != nil {
+		if err := CheckResponse(res); err != nil {
 			return false, err
 		}
 		res.Body.Close()
 
-		body, err = jsonBody(lifecycle)
+		body, err = JSONBody(lifecycle)
 		if err != nil {
 			return false, err
 		}
@@ -103,7 +103,7 @@ func EnsureDataStream(
 		if err != nil {
 			return false, err
 		}
-		if err := checkResponse(res); err != nil {
+		if err := CheckResponse(res); err != nil {
 			return false, err
 		}
 		res.Body.Close()

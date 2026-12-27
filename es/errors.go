@@ -27,10 +27,10 @@ func (e *APIError) Is(target error) bool {
 	return target == ErrNotFound && e.Status == 404
 }
 
-// checkResponse transforme une réponse en erreur si son statut est >= 300 et
+// CheckResponse transforme une réponse en erreur si son statut est >= 300 et
 // referme toujours le corps quand il y a erreur. En cas de succès, le corps
 // reste ouvert : c'est à l'appelant de le lire puis de le fermer.
-func checkResponse(res *esapi.Response) error {
+func CheckResponse(res *esapi.Response) error {
 	if !res.IsError() {
 		return nil
 	}
